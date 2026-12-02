@@ -41,6 +41,37 @@ const K3_GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3'];
 const LAST_UPDATED = 'December 2, 2026';
 const EDITION_STORAGE_KEY = 'aiResponsiveEdition';
 
+// Turns pasted spreadsheet/table text into one string per row. Rows are separated by line breaks
+// and cells by tabs (as copied from Excel, Google Sheets, Word or web tables). Cells in quotes may
+// contain line breaks (Excel does this), so those breaks do not start a new row.
+const parsePastedRows = (text) => {
+  const rows = [];
+  let cells = [];
+  let cell = '';
+  let inQuotes = false;
+  const endCell = () => { cells.push(cell); cell = ''; };
+  const endRow = () => {
+    endCell();
+    const joined = cells.map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
+    if (joined) rows.push(joined);
+    cells = [];
+  };
+  const src = text.replace(/\r\n?/g, '\n');
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"' && src[i + 1] === '"') { cell += '"'; i += 1; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === '') inQuotes = true;
+    else if (ch === '\t') endCell();
+    else if (ch === '\n') endRow();
+    else cell += ch;
+  }
+  endRow();
+  return rows;
+};
+
 const AI_LITERACY_SKILLS = [
   {
     id: 'Understanding AI Fundamentals',
@@ -155,6 +186,27 @@ const App = () => {
 
   const updateData = (field, value) => {
     setData(prev => ({ ...prev, [field]: value }));
+  };
+
+  // Pasting several rows (for example a table column) into an outcome field makes one outcome per row.
+  const handleOutcomePaste = (e, index) => {
+    const text = e.clipboardData?.getData('text') || '';
+    if (!/[\r\n]/.test(text.trim())) return; // a single line pastes as usual
+    const rows = parsePastedRows(text);
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const input = e.target;
+    const current = data.learningOutcomes[index] || '';
+    const start = input.selectionStart ?? current.length;
+    const end = input.selectionEnd ?? current.length;
+    const next = [...data.learningOutcomes];
+    next[index] = `${current.slice(0, start)}${rows[0]}${current.slice(end)}`.trim();
+    rows.slice(1).forEach((row, k) => {
+      const target = index + 1 + k;
+      if (target < next.length && !next[target].trim()) next[target] = row; // reuse empty slots
+      else next.splice(target, 0, row);
+    });
+    setData((prev) => ({ ...prev, learningOutcomes: next }));
   };
 
   const handleOutcomeChange = (index, value) => {
@@ -420,6 +472,7 @@ const App = () => {
               <label className="text-xs font-bold text-indigo-600 uppercase tracking-widest">Step 3</label>
               <h3 className="text-2xl font-bold text-gray-900">Learning Outcomes</h3>
               <p className="text-sm text-gray-500">List the specific CLOs/Learning Outcomes this assessment provides evidence for.</p>
+              <p className="text-xs text-gray-400 italic">Tip: you can paste a list or a table column here. Each row becomes its own outcome.</p>
             </div>
             <div className="space-y-3">
               {data.learningOutcomes.map((outcome, index) => (
@@ -429,6 +482,7 @@ const App = () => {
                     placeholder={`Outcome ${index + 1}...`}
                     value={outcome}
                     onChange={(e) => handleOutcomeChange(index, e.target.value)}
+                    onPaste={(e) => handleOutcomePaste(e, index)}
                   />
                   {data.learningOutcomes.length > 1 && (
                     <button onClick={() => updateData('learningOutcomes', data.learningOutcomes.filter((_, i) => i !== index))} className="p-2 text-gray-300 hover:text-rose-500 transition-colors">
