@@ -38,7 +38,7 @@ import {
 const GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7 and above'];
 const K3_GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3'];
 // Update this date with every change to the app.
-const LAST_UPDATED = 'November 27, 2026';
+const LAST_UPDATED = 'December 2, 2026';
 const EDITION_STORAGE_KEY = 'aiResponsiveEdition';
 
 const AI_LITERACY_SKILLS = [
@@ -894,6 +894,41 @@ const App = () => {
               <h3 className="text-2xl font-bold text-gray-900">Check Relevant DEC AI Literacy Skills</h3>
               <p className="text-sm text-gray-500">Check all AI literacy skills assessed in this AI-Assisted or AI-Integrated assessment.</p>
             </div>
+
+            {(() => {
+              const isIntegrated = data.assessmentType === 'AI-Integrated';
+              const redesigned = (data.redesignedTasks || []).filter((item) => item.task.trim());
+              const originalTasks = data.tasks.map((task, index) => ({ task, index })).filter((item) => item.task.trim());
+              // AI-Integrated redesigns the tasks in step 7, so show those; otherwise show the original tasks.
+              const rows = isIntegrated && redesigned.length > 0
+                ? redesigned.map((item) => ({ label: item.task, human: item.usage === 'Human Only', tag: item.usage }))
+                : originalTasks.map(({ task, index }) => {
+                    const human = data.essentialTaskIndices.includes(index);
+                    return { label: task, human, tag: isIntegrated ? null : (human ? 'Human only' : 'AI permitted') };
+                  });
+              return (
+                <div className="p-4 rounded-2xl border border-indigo-100 bg-indigo-50/50 space-y-3">
+                  <p className="text-xs font-black uppercase tracking-widest text-indigo-700">Your tasks</p>
+                  {rows.length > 0 ? (
+                    <ol className="space-y-2">
+                      {rows.map((row, i) => (
+                        <li key={i} className="flex items-start justify-between gap-2 text-sm font-semibold text-gray-700 bg-white p-2.5 rounded-lg border border-gray-100">
+                          <span className="flex gap-2 min-w-0">
+                            <span className="text-indigo-500 font-black">{i + 1}.</span>
+                            <span className="min-w-0 break-words leading-relaxed">{row.label}</span>
+                          </span>
+                          {row.tag && (
+                            <span className={`px-2 py-0.5 text-xs font-black uppercase rounded flex-shrink-0 ${row.human ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-emerald-100 text-emerald-700 border border-emerald-200'}`}>{row.tag}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="text-sm italic text-gray-400">No tasks added yet.</p>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 gap-3">
               {AI_LITERACY_SKILLS.map((skill) => {
