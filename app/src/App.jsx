@@ -38,8 +38,39 @@ import {
 const GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7 and above'];
 const K3_GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3'];
 // Update this date with every change to the app.
-const LAST_UPDATED = 'November 27, 2026';
+const LAST_UPDATED = 'December 2, 2026';
 const EDITION_STORAGE_KEY = 'aiResponsiveEdition';
+
+// Turns pasted spreadsheet/table text into one string per row. Rows are separated by line breaks
+// and cells by tabs (as copied from Excel, Google Sheets, Word or web tables). Cells in quotes may
+// contain line breaks (Excel does this), so those breaks do not start a new row.
+const parsePastedRows = (text) => {
+  const rows = [];
+  let cells = [];
+  let cell = '';
+  let inQuotes = false;
+  const endCell = () => { cells.push(cell); cell = ''; };
+  const endRow = () => {
+    endCell();
+    const joined = cells.map((c) => c.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
+    if (joined) rows.push(joined);
+    cells = [];
+  };
+  const src = text.replace(/\r\n?/g, '\n');
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"' && src[i + 1] === '"') { cell += '"'; i += 1; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === '') inQuotes = true;
+    else if (ch === '\t') endCell();
+    else if (ch === '\n') endRow();
+    else cell += ch;
+  }
+  endRow();
+  return rows;
+};
 
 const AI_LITERACY_SKILLS = [
   {
@@ -130,6 +161,24 @@ const App = () => {
   const blueprintRef = useRef(null);
   const mainRef = useRef(null);
   const [showPrivacyNote, setShowPrivacyNote] = useState(true);
+  const [showTasksModal, setShowTasksModal] = useState(false);
+  const tasksCloseRef = useRef(null);
+
+  // Task review pop-up: Escape closes it, and focus moves to its close button when it opens.
+  useEffect(() => {
+    if (!showTasksModal) return undefined;
+    tasksCloseRef.current?.focus();
+    const onKey = (e) => {
+      if (e.key === 'Escape') setShowTasksModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showTasksModal]);
+
+  // The pop-up only makes sense on the steps that refer to the tasks.
+  useEffect(() => {
+    if (step < 6 || step > 8) setShowTasksModal(false);
+  }, [step]);
 
   useEffect(() => {
     mainRef.current?.scrollTo(0, 0);
@@ -137,6 +186,27 @@ const App = () => {
 
   const updateData = (field, value) => {
     setData(prev => ({ ...prev, [field]: value }));
+  };
+
+  // Pasting several rows (for example a table column) into an outcome field makes one outcome per row.
+  const handleOutcomePaste = (e, index) => {
+    const text = e.clipboardData?.getData('text') || '';
+    if (!/[\r\n]/.test(text.trim())) return; // a single line pastes as usual
+    const rows = parsePastedRows(text);
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const input = e.target;
+    const current = data.learningOutcomes[index] || '';
+    const start = input.selectionStart ?? current.length;
+    const end = input.selectionEnd ?? current.length;
+    const next = [...data.learningOutcomes];
+    next[index] = `${current.slice(0, start)}${rows[0]}${current.slice(end)}`.trim();
+    rows.slice(1).forEach((row, k) => {
+      const target = index + 1 + k;
+      if (target < next.length && !next[target].trim()) next[target] = row; // reuse empty slots
+      else next.splice(target, 0, row);
+    });
+    setData((prev) => ({ ...prev, learningOutcomes: next }));
   };
 
   const handleOutcomeChange = (index, value) => {
@@ -402,6 +472,7 @@ const App = () => {
               <label className="text-xs font-bold text-indigo-600 uppercase tracking-widest">Step 3</label>
               <h3 className="text-2xl font-bold text-gray-900">Learning Outcomes</h3>
               <p className="text-sm text-gray-500">List the specific CLOs/Learning Outcomes this assessment provides evidence for.</p>
+              <p className="text-xs text-gray-400 italic">Tip: you can paste a list or a table column here. Each row becomes its own outcome.</p>
             </div>
             <div className="space-y-3">
               {data.learningOutcomes.map((outcome, index) => (
@@ -411,6 +482,7 @@ const App = () => {
                     placeholder={`Outcome ${index + 1}...`}
                     value={outcome}
                     onChange={(e) => handleOutcomeChange(index, e.target.value)}
+                    onPaste={(e) => handleOutcomePaste(e, index)}
                   />
                   {data.learningOutcomes.length > 1 && (
                     <button onClick={() => updateData('learningOutcomes', data.learningOutcomes.filter((_, i) => i !== index))} className="p-2 text-gray-300 hover:text-rose-500 transition-colors">
@@ -877,6 +949,41 @@ const App = () => {
               <p className="text-sm text-gray-500">Check all AI literacy skills assessed in this AI-Assisted or AI-Integrated assessment.</p>
             </div>
 
+            {(() => {
+              const isIntegrated = data.assessmentType === 'AI-Integrated';
+              const redesigned = (data.redesignedTasks || []).filter((item) => item.task.trim());
+              const originalTasks = data.tasks.map((task, index) => ({ task, index })).filter((item) => item.task.trim());
+              // AI-Integrated redesigns the tasks in step 7, so show those; otherwise show the original tasks.
+              const rows = isIntegrated && redesigned.length > 0
+                ? redesigned.map((item) => ({ label: item.task, human: item.usage === 'Human Only', tag: item.usage }))
+                : originalTasks.map(({ task, index }) => {
+                    const human = data.essentialTaskIndices.includes(index);
+                    return { label: task, human, tag: isIntegrated ? null : (human ? 'Human only' : 'AI permitted') };
+                  });
+              return (
+                <div className="p-4 rounded-2xl border border-indigo-100 bg-indigo-50/50 space-y-3">
+                  <p className="text-xs font-black uppercase tracking-widest text-indigo-700">Your tasks</p>
+                  {rows.length > 0 ? (
+                    <ol className="space-y-2">
+                      {rows.map((row, i) => (
+                        <li key={i} className="flex items-start justify-between gap-2 text-sm font-semibold text-gray-700 bg-white p-2.5 rounded-lg border border-gray-100">
+                          <span className="flex gap-2 min-w-0">
+                            <span className="text-indigo-500 font-black">{i + 1}.</span>
+                            <span className="min-w-0 break-words leading-relaxed">{row.label}</span>
+                          </span>
+                          {row.tag && (
+                            <span className={`px-2 py-0.5 text-xs font-black uppercase rounded flex-shrink-0 ${row.human ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-emerald-100 text-emerald-700 border border-emerald-200'}`}>{row.tag}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p className="text-sm italic text-gray-400">No tasks added yet.</p>
+                  )}
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-1 gap-3">
               {AI_LITERACY_SKILLS.map((skill) => {
                 const isSelected = data.aiLiteracySkills.includes(skill.id);
@@ -902,7 +1009,7 @@ const App = () => {
 
             <div className="space-y-2 pt-4 border-t border-gray-100">
               <p className="text-sm font-bold text-gray-700">Strategy for Critical Engagement</p>
-              <p className="text-sm text-gray-500">Describe how AI literacy skills will be practiced here.</p>
+              <p className="text-sm text-gray-500">Describe how AI literacy skills will be practiced in the tasks where AI is permitted or is to be used.</p>
               <textarea
                 className="w-full h-24 p-3 border rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-100"
                 placeholder="How will students demonstrate critical engagement while practicing the selected AI literacy skills?"
@@ -1347,6 +1454,18 @@ const App = () => {
 
         <main ref={mainRef} className="flex-1 overflow-y-auto bg-gray-50/30">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+            {step >= 6 && step <= 8 && (
+              <div className="flex justify-end mb-4 -mt-2 sm:-mt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowTasksModal(true)}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-indigo-100 bg-white text-xs font-bold text-indigo-700 hover:bg-indigo-50 transition-colors"
+                >
+                  <ListTodo className="w-4 h-4" />
+                  Review tasks ({data.tasks.filter((t) => t.trim()).length})
+                </button>
+              </div>
+            )}
             <div>{renderStepContent()}</div>
             {step < 9 && (
               <div className="sticky bottom-0 z-10 mt-6 sm:mt-8 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 flex items-center justify-between border-t border-gray-100 bg-[#FAFAFC]/95 backdrop-blur">
@@ -1386,6 +1505,82 @@ const App = () => {
           </div>
         </main>
       </div>
+
+      {showTasksModal && (() => {
+        const originalTasks = data.tasks.map((task, index) => ({ task, index })).filter((item) => item.task.trim());
+        const redesigned = (data.redesignedTasks || []).filter((item) => item.task.trim());
+        const showUsage = step >= 6;
+        const badge = (human, label) => (
+          <span className={`px-2 py-0.5 text-xs font-black uppercase rounded flex-shrink-0 ${human ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-emerald-100 text-emerald-700 border border-emerald-200'}`}>{label}</span>
+        );
+        return (
+          <div
+            className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/40 p-3 sm:p-6"
+            onClick={() => setShowTasksModal(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="review-tasks-title"
+              className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-3xl bg-white shadow-2xl p-5 sm:p-6 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="review-tasks-title" className="text-lg font-black text-gray-900">Review tasks</h2>
+                  <p className="text-xs text-gray-500">{data.subject || 'Your assessment'}</p>
+                </div>
+                <button
+                  ref={tasksCloseRef}
+                  type="button"
+                  onClick={() => setShowTasksModal(false)}
+                  aria-label="Close"
+                  className="px-3 py-1.5 rounded-xl bg-gray-100 text-xs font-bold text-gray-700 hover:bg-gray-200"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-black uppercase tracking-widest text-gray-400">{data.assessmentType === 'AI-Integrated' && redesigned.length > 0 ? 'Original tasks' : 'Tasks'}</p>
+                {originalTasks.length > 0 ? (
+                  <ol className="space-y-2">
+                    {originalTasks.map(({ task, index }, i) => (
+                      <li key={index} className="flex items-start justify-between gap-2 text-sm font-semibold text-gray-700 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                        <span className="flex gap-2 min-w-0">
+                          <span className="text-indigo-500 font-black">{i + 1}.</span>
+                          <span className="min-w-0 break-words leading-relaxed">{task}</span>
+                        </span>
+                        {showUsage && data.assessmentType === 'AI-Assisted' && badge(data.essentialTaskIndices.includes(index), data.essentialTaskIndices.includes(index) ? 'Human only' : 'AI permitted')}
+                        {showUsage && data.assessmentType === 'AI-Free' && badge(true, 'Human only')}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="text-sm italic text-gray-400">No tasks added yet.</p>
+                )}
+              </div>
+
+              {data.assessmentType === 'AI-Integrated' && redesigned.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-black uppercase tracking-widest text-gray-400">Redesigned tasks</p>
+                  <ol className="space-y-2">
+                    {redesigned.map((item, i) => (
+                      <li key={i} className="flex items-start justify-between gap-2 text-sm font-semibold text-gray-700 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                        <span className="flex gap-2 min-w-0">
+                          <span className="text-emerald-600 font-black">{i + 1}.</span>
+                          <span className="min-w-0 break-words leading-relaxed">{item.task}</span>
+                        </span>
+                        {badge(item.usage === 'Human Only', item.usage)}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       <footer className="sticky bottom-0 z-20 shrink-0 border-t border-gray-100 bg-white/90 backdrop-blur px-4 py-2 text-center text-xs text-gray-500">
         Designed by the Ateneo SALT Institute, with the help of Claude Sonnet 5.5. <span className="whitespace-nowrap">Last updated {LAST_UPDATED}.</span>
