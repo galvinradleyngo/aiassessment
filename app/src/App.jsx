@@ -188,26 +188,40 @@ const App = () => {
     setData(prev => ({ ...prev, [field]: value }));
   };
 
-  // Pasting several rows (for example a table column) into an outcome field makes one outcome per row.
-  const handleOutcomePaste = (e, index) => {
+  // Pasting several rows (for example a table column) into a list field makes one item per row.
+  const handleListPaste = (e, field, index) => {
     const text = e.clipboardData?.getData('text') || '';
     if (!/[\r\n]/.test(text.trim())) return; // a single line pastes as usual
     const rows = parsePastedRows(text);
     if (rows.length === 0) return;
     e.preventDefault();
     const input = e.target;
-    const current = data.learningOutcomes[index] || '';
+    const current = data[field][index] || '';
     const start = input.selectionStart ?? current.length;
     const end = input.selectionEnd ?? current.length;
-    const next = [...data.learningOutcomes];
+    const next = [...data[field]];
+    const inserted = []; // final positions of newly added slots (ascending)
     next[index] = `${current.slice(0, start)}${rows[0]}${current.slice(end)}`.trim();
     rows.slice(1).forEach((row, k) => {
       const target = index + 1 + k;
       if (target < next.length && !next[target].trim()) next[target] = row; // reuse empty slots
-      else next.splice(target, 0, row);
+      else { next.splice(target, 0, row); inserted.push(target); }
     });
-    setData((prev) => ({ ...prev, learningOutcomes: next }));
+    setData((prev) => {
+      const update = { ...prev, [field]: next };
+      if (field === 'tasks') {
+        // keep "human only" picks attached to the same tasks when rows are inserted above them
+        update.essentialTaskIndices = prev.essentialTaskIndices.map((i) => {
+          let pos = i;
+          inserted.forEach((t) => { if (t <= pos) pos += 1; });
+          return pos;
+        });
+      }
+      return update;
+    });
   };
+  const handleOutcomePaste = (e, index) => handleListPaste(e, 'learningOutcomes', index);
+  const handleTaskPaste = (e, index) => handleListPaste(e, 'tasks', index);
 
   const handleOutcomeChange = (index, value) => {
     const newOutcomes = [...data.learningOutcomes];
@@ -505,6 +519,7 @@ const App = () => {
               <h3 className="text-2xl font-bold text-gray-900">Task Breakdown</h3>
               <p className="text-sm text-gray-500">Identify the sub-set tasks a student performs to complete the assessment.</p>
               <p className="text-xs text-gray-400 italic">ex. Reflection Essay — 1. Brainstorm an idea based on questions, 2. Create an outline, 3. Write a draft, 4. Submit the draft, 5. Review feedback, 6. Rewrite.</p>
+              <p className="text-xs text-gray-400 italic">Tip: you can paste a list or a table column here. Each row becomes its own task.</p>
             </div>
             <div className="space-y-3">
               {data.tasks.map((task, index) => (
@@ -514,6 +529,7 @@ const App = () => {
                     placeholder={`Task ${index + 1}...`}
                     value={task}
                     onChange={(e) => handleTaskChange(index, e.target.value)}
+                    onPaste={(e) => handleTaskPaste(e, index)}
                   />
                   {data.tasks.length > 1 && (
                     <button onClick={() => updateData('tasks', data.tasks.filter((_, i) => i !== index))} className="p-2 text-gray-300 hover:text-rose-500 transition-colors">
