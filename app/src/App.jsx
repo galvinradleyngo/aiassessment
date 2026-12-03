@@ -38,7 +38,7 @@ import {
 const GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7 and above'];
 const K3_GRADE_LEVELS = ['Kindergarten', 'Grade 1', 'Grade 2', 'Grade 3'];
 // Update this date with every change to the app.
-const LAST_UPDATED = 'December 2, 2026';
+const LAST_UPDATED = 'December 3, 2026';
 const EDITION_STORAGE_KEY = 'aiResponsiveEdition';
 
 // Turns pasted spreadsheet/table text into one string per row. Rows are separated by line breaks
@@ -1200,6 +1200,9 @@ const App = () => {
 
   const renderSidebarContent = () => {
     const filledOriginalTasks = data.tasks.filter((task) => task.trim());
+    // AI-Integrated: once the user reaches step 7 the redesigned tasks appear under the originals and fill in as they type.
+    const showRedesigned = data.assessmentType === 'AI-Integrated' && step >= 7;
+    const filledRedesigned = (data.redesignedTasks || []).filter((item) => item.task.trim());
 
     return (
     <div className="p-6 flex-1 overflow-y-auto space-y-8 min-w-0 lg:min-w-[320px]">
@@ -1254,7 +1257,7 @@ const App = () => {
         <div className="space-y-2 pt-4 border-t border-gray-50">
           <div className="flex items-center gap-2">
             <ListTodo className="w-3 h-3 text-indigo-600" />
-            <label className="text-xs font-bold text-gray-400 uppercase tracking-widest">Tasks</label>
+            <label className="text-xs font-bold text-gray-400 uppercase tracking-widest">{showRedesigned ? 'Original Tasks' : 'Tasks'}</label>
           </div>
           <div className="space-y-1">
             {filledOriginalTasks.length > 0 ? (
@@ -1268,6 +1271,30 @@ const App = () => {
             )}
           </div>
         </div>
+
+        {showRedesigned && (
+          <div className="space-y-2 pt-4 border-t border-gray-50">
+            <div className="flex items-center gap-2">
+              <BrainCircuit className="w-3 h-3 text-emerald-600" />
+              <label className="text-xs font-bold text-gray-400 uppercase tracking-widest">Redesigned Tasks</label>
+            </div>
+            <div className="space-y-1">
+              {filledRedesigned.length > 0 ? (
+                filledRedesigned.map((item, i) => {
+                  const human = item.usage === 'Human Only';
+                  return (
+                    <div key={i} className="flex items-start justify-between gap-2 border-l-2 border-emerald-200 pl-2 py-0.5">
+                      <p className="text-sm font-medium text-gray-600 leading-tight break-words min-w-0">{item.task}</p>
+                      <span className={`px-1.5 py-0.5 text-[10px] font-black uppercase rounded flex-shrink-0 ${human ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-emerald-100 text-emerald-700 border border-emerald-200'}`}>{item.usage}</span>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="text-sm italic text-gray-300">Tasks you design in this step will appear here</p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
